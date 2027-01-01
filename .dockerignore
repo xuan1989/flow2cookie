@@ -1,0 +1,9 @@
+node_modules
+dist
+data
+profiles
+.git
+.env
+.env.local
+*.log
+.DS_Store

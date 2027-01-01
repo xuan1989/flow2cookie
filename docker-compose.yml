@@ -1,0 +1,32 @@
+services:
+  flow2cookie:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: flow2cookie
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb"
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /app/data
+      PROFILES_DIR: /app/profiles
+      HEADLESS: "${HEADLESS:-true}"
+      # 建议通过 .env 设置强管理密码（留空则首次访问网页时初始化）
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      # 会话签名密钥，建议设置随机 32+ 位字符串
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      # 若需推送到内网/局域网容器地址，设为 true
+      ALLOW_PRIVATE_API_URL: "${ALLOW_PRIVATE_API_URL:-false}"
+    volumes:
+      - ./data:/app/data
+      - ./profiles:/app/profiles
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

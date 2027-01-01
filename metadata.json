@@ -1,0 +1,6 @@
+{
+  "name": "FlowPool Cookie 续期管理",
+  "description": "基于 Playwright Chromium 独立 Profile 的 Google Flow Cookie 池自动续期、串行同步与日志管理控制台。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
