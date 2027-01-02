@@ -14,6 +14,7 @@ interface AccountModalProps {
 export function AccountModal({ open, editingAccount, onClose, onSaved }: AccountModalProps) {
   const [loginAccount, setLoginAccount] = useState('');
   const [protocolMode, setProtocolMode] = useState('protocol');
+  const [proxyUrl, setProxyUrl] = useState('');
   const [googleCookies, setGoogleCookies] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -32,6 +33,7 @@ export function AccountModal({ open, editingAccount, onClose, onSaved }: Account
     if (!editingAccount) {
       setLoginAccount('');
       setProtocolMode('protocol');
+      setProxyUrl('');
       setGoogleCookies('');
       setEnabled(true);
       setLoadingDetail(false);
@@ -40,11 +42,13 @@ export function AccountModal({ open, editingAccount, onClose, onSaved }: Account
 
     setLoginAccount(editingAccount.loginAccount);
     setProtocolMode(editingAccount.protocolMode || 'protocol');
+    setProxyUrl('');
     setEnabled(editingAccount.enabled);
     setLoadingDetail(true);
 
     apiFetch<AccountDetail>(`/api/accounts/${editingAccount.id}`)
       .then((detail) => {
+        setProxyUrl(detail.proxyUrl || '');
         const { formatted } = tryFormatCookiesJson(detail.googleCookies || '');
         setGoogleCookies(formatted || detail.googleCookies || '');
       })
@@ -107,17 +111,19 @@ export function AccountModal({ open, editingAccount, onClose, onSaved }: Account
           body: JSON.stringify({
             loginAccount: loginAccount.trim(),
             protocolMode: protocolMode.trim() || 'protocol',
+            proxyUrl: proxyUrl.trim(),
             googleCookies: googleCookies.trim(),
             enabled,
           }),
         });
-        onSaved(`已保存账户 ${loginAccount.trim()} 的修改。`);
+        onSaved(`已保存账户 ${loginAccount.trim()} 的修改（如更新了 Cookie，下次续期将自动重新注入）。`);
       } else {
         await apiFetch('/api/accounts', {
           method: 'POST',
           body: JSON.stringify({
             loginAccount: loginAccount.trim(),
             protocolMode: protocolMode.trim() || 'protocol',
+            proxyUrl: proxyUrl.trim(),
             googleCookies: googleCookies.trim(),
             enabled,
           }),
@@ -193,6 +199,24 @@ export function AccountModal({ open, editingAccount, onClose, onSaved }: Account
             </div>
           </div>
 
+          <div className="space-y-1.5">
+            <label htmlFor="acc-proxy" className="block text-sm font-medium text-slate-700">
+              专属代理地址（可选）
+            </label>
+            <input
+              id="acc-proxy"
+              type="text"
+              autoComplete="off"
+              value={proxyUrl}
+              onChange={(e) => setProxyUrl(e.target.value)}
+              placeholder="例如 http://user:pass@proxy-host:8080 或 socks5://127.0.0.1:1080（留空则直连）"
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 font-mono"
+            />
+            <p className="text-xs text-slate-500">
+              建议与首次登录 Google 时使用相同的固定代理 IP，可大幅降低风控吊销概率；日志和列表中会自动隐藏账密。
+            </p>
+          </div>
+
           <div className="flex items-center justify-between py-3 px-4 bg-slate-50 border border-slate-200 rounded-lg">
             <div>
               <span className="text-sm font-medium text-slate-800">是否启用自动续期</span>
@@ -249,10 +273,10 @@ export function AccountModal({ open, editingAccount, onClose, onSaved }: Account
                   : googleCookies.trim()
                     ? cookiePreviewCheck.error
                       ? `格式错误：${cookiePreviewCheck.error}`
-                      : `已识别 ${cookiePreviewCheck.count} 项 Cookie，保存时自动计算过期时间`
-                    : '未填写 Cookie，后续可通过 Playwright Profile 首次登录自动采集'}
+                      : `已识别 ${cookiePreviewCheck.count} 项 Cookie；保存后下次续期会自动清理旧态并重新注入`
+                    : '未填写 Cookie，保存后可点击列表中的「打开登录」在 noVNC 浏览器直接登录'}
               </span>
-              <span>提交接口字段：google_cookies</span>
+              <span>可含 accounts.google.com</span>
             </div>
           </div>
 

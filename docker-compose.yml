@@ -9,12 +9,18 @@ services:
     shm_size: "1gb"
     ports:
       - "${PORT:-3000}:3000"
+      # noVNC 交互式登录端口（建议在公网环境配置 NOVNC_PASSWORD 或仅绑定 127.0.0.1）
+      - "${NOVNC_BIND:-127.0.0.1}:${NOVNC_PORT:-6080}:6080"
     environment:
       NODE_ENV: production
       PORT: "3000"
       DATA_DIR: /app/data
       PROFILES_DIR: /app/profiles
-      HEADLESS: "${HEADLESS:-true}"
+      # 启用 Xvfb 虚拟显示器 + 有头模式 Chromium，降低风控并支持 noVNC 手动登录
+      ENABLE_NOVNC: "${ENABLE_NOVNC:-true}"
+      DISPLAY: ":99"
+      HEADLESS: "${HEADLESS:-false}"
+      NOVNC_PASSWORD: "${NOVNC_PASSWORD:-}"
       # 建议通过 .env 设置强管理密码（留空则首次访问网页时初始化）
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       # 会话签名密钥，建议设置随机 32+ 位字符串

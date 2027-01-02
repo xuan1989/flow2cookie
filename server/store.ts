@@ -13,9 +13,12 @@ import type {
 const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(ROOT_DIR, process.env.DATA_DIR || './data');
 export const PROFILES_DIR = path.resolve(ROOT_DIR, process.env.PROFILES_DIR || './profiles');
+export const SCREENSHOTS_DIR = path.join(DATA_DIR, 'screenshots');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 const MAX_LOGS = 2000;
+const MAX_SCREENSHOTS = 30;
 const PROFILE_ID_REGEX = /^[a-zA-Z0-9_-]{4,64}$/;
+const SCREENSHOT_NAME_REGEX = /^shot_[a-zA-Z0-9_-]{8,64}\.png$/;
 
 export const DEFAULT_TARGET_URL = 'https://flow.google.com/projects';
 
@@ -70,6 +73,7 @@ let cachedStore: AppStoreData | null = null;
 function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(PROFILES_DIR, { recursive: true });
+  fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
 }
 
 export function loadStore(): AppStoreData {
@@ -265,6 +269,53 @@ export function getProfileStats(profileId: string): { exists: boolean; fileCount
   } catch {
     return { exists: false, fileCount: 0, sizeBytes: 0 };
   }
+}
+
+export function saveDiagnosticScreenshot(buffer: Buffer): string | null {
+  try {
+    ensureDirs();
+    const id = crypto.randomBytes(6).toString('hex');
+    const filename = `shot_${Date.now()}_${id}.png`;
+    const filePath = resolveScreenshotPath(filename);
+    fs.writeFileSync(filePath, buffer, { mode: 0o600 });
+
+    // Rolling cleanup to prevent disk growth
+    const entries = fs
+      .readdirSync(SCREENSHOTS_DIR)
+      .filter((name) => SCREENSHOT_NAME_REGEX.test(name))
+      .map((name) => ({
+        name,
+        mtimeMs: fs.statSync(path.join(SCREENSHOTS_DIR, name)).mtimeMs,
+      }))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const stale of entries.slice(MAX_SCREENSHOTS)) {
+      try {
+        fs.unlinkSync(path.join(SCREENSHOTS_DIR, stale.name));
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+
+    return filename;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveScreenshotPath(filename: string): string {
+  if (!SCREENSHOT_NAME_REGEX.test(filename)) {
+    throw new Error('非法的截图文件名。');
+  }
+  ensureDirs();
+  const resolved = path.resolve(SCREENSHOTS_DIR, filename);
+  const baseWithSep = SCREENSHOTS_DIR.endsWith(path.sep)
+    ? SCREENSHOTS_DIR
+    : `${SCREENSHOTS_DIR}${path.sep}`;
+  if (!resolved.startsWith(baseWithSep)) {
+    throw new Error('截图路径越界。');
+  }
+  return resolved;
 }
 
 export function findAccountById(id: string): AccountRecord | undefined {

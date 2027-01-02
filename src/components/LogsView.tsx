@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { apiFetch, downloadWithAuth } from '../lib/api';
+import { ChevronDown, ChevronRight, Download, Image as ImageIcon, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { apiFetch, downloadWithAuth, fetchAuthorizedBlobUrl } from '../lib/api';
 import { formatDateTime, formatDurationMs } from '../lib/format';
 import type { LogCategory, LogLevel, LogRecord } from '../types';
 
@@ -39,6 +39,38 @@ export function LogsView({ onToast }: LogsViewProps) {
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [previewShot, setPreviewShot] = useState<{ filename: string; url: string } | null>(null);
+  const [loadingShot, setLoadingShot] = useState(false);
+
+  async function handleOpenScreenshot(filename: string) {
+    setLoadingShot(true);
+    try {
+      const objectUrl = await fetchAuthorizedBlobUrl(`/api/logs/screenshots/${encodeURIComponent(filename)}`);
+      setPreviewShot((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return { filename, url: objectUrl };
+      });
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : '加载失败截图失败。');
+    } finally {
+      setLoadingShot(false);
+    }
+  }
+
+  function handleCloseScreenshot() {
+    setPreviewShot((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      if (previewShot) {
+        URL.revokeObjectURL(previewShot.url);
+      }
+    };
+  }, [previewShot]);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -274,10 +306,26 @@ export function LogsView({ onToast }: LogsViewProps) {
                       {isExpanded && (
                         <tr className="bg-slate-50">
                           <td colSpan={7} className="px-6 py-4">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-600 mb-3 tabular-nums">
-                              <div>Cookie 数量：{log.cookieCount ?? '—'}</div>
-                              <div>过期时间：{formatDateTime(log.expiresAt)}</div>
-                              <div>记录编号：<span className="font-mono">{log.id}</span></div>
+                            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-600 tabular-nums">
+                                <div>Cookie 数量：{log.cookieCount ?? '—'}</div>
+                                <div>过期时间：{formatDateTime(log.expiresAt)}</div>
+                                <div>记录编号：<span className="font-mono">{log.id}</span></div>
+                              </div>
+                              {typeof log.details?.screenshotFile === 'string' && log.details.screenshotFile && (
+                                <button
+                                  type="button"
+                                  disabled={loadingShot}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleOpenScreenshot(String(log.details?.screenshotFile));
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-lg transition-colors whitespace-nowrap"
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  {loadingShot ? '加载中...' : '查看失败截图'}
+                                </button>
+                              )}
                             </div>
                             {log.details ? (
                               <pre className="p-3.5 text-xs font-mono leading-relaxed bg-white border border-slate-200 rounded-lg text-slate-800 overflow-x-auto">
@@ -297,6 +345,42 @@ export function LogsView({ onToast }: LogsViewProps) {
           </div>
         )}
       </div>
+
+      {previewShot && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-[1px] px-4 py-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="失败诊断截图"
+          onClick={handleCloseScreenshot}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+              <div className="text-sm font-medium text-slate-900 font-mono truncate">
+                {previewShot.filename}
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseScreenshot}
+                aria-label="关闭截图"
+                className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-auto p-4 bg-slate-100 flex items-center justify-center">
+              <img
+                src={previewShot.url}
+                alt="续期失败诊断截图"
+                className="max-w-full h-auto rounded-lg border border-slate-200 bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

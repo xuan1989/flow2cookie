@@ -80,3 +80,17 @@ export async function downloadWithAuth(url: string, fallbackFilename: string) {
   link.remove();
   URL.revokeObjectURL(objectUrl);
 }
+
+export async function fetchAuthorizedBlobUrl(url: string): Promise<string> {
+  const headers = new Headers();
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  const response = await fetch(url, { headers });
+  if (!response.ok) {
+    const errText = await response.json().then((d: { error?: string }) => d?.error).catch(() => null);
+    throw new ApiError(errText || `加载失败（HTTP ${response.status}）`, response.status);
+  }
+  const blob = await response.blob();
+  return URL.createObjectURL(blob);
+}

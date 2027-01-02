@@ -10,6 +10,14 @@ export interface AuthStatus {
   authenticated: boolean;
 }
 
+export interface ActiveLoginSession {
+  accountId: string;
+  loginAccount: string;
+  profileId: string;
+  startedAt: string;
+  novncEnabled: boolean;
+}
+
 export interface RunnerState {
   isRunning: boolean;
   currentAccountId: string | null;
@@ -22,6 +30,7 @@ export interface RunnerState {
   playwrightInstalled: boolean;
   playwrightExecutablePath: string | null;
   playwrightCheckMessage: string;
+  loginSession: ActiveLoginSession | null;
 }
 
 export interface AccountListItem {
@@ -29,6 +38,9 @@ export interface AccountListItem {
   loginAccount: string;
   protocolMode: string;
   profileId: string;
+  hasProxy: boolean;
+  proxyDisplay: string;
+  needsCookieSeed: boolean;
   cookieCount: number;
   hasCookies: boolean;
   hasFlowOsid: boolean;
@@ -48,6 +60,7 @@ export interface AccountListItem {
 }
 
 export interface AccountDetail extends AccountListItem {
+  proxyUrl: string;
   googleCookies: string;
   updatePayload: {
     google_cookies: string;

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Code2,
+  MonitorPlay,
   Pencil,
   Play,
   Plus,
@@ -24,6 +25,9 @@ interface AccountsViewProps {
   onRenewOne: (acc: AccountListItem) => void;
   onPushOne: (acc: AccountListItem) => void;
   onInspectPayload: (acc: AccountListItem) => void;
+  onStartLogin: (acc: AccountListItem) => void;
+  onFinishLogin: (accountId: string) => void;
+  onStopLogin: () => void;
   onRunAll: () => void;
   onRefresh: () => void;
   busyAccountId: string | null;
@@ -57,6 +61,9 @@ export function AccountsView({
   onRenewOne,
   onPushOne,
   onInspectPayload,
+  onStartLogin,
+  onFinishLogin,
+  onStopLogin,
   onRunAll,
   onRefresh,
   busyAccountId,
@@ -160,6 +167,41 @@ export function AccountsView({
         </div>
       </div>
 
+      {/* Active interactive login session banner */}
+      {runner?.loginSession && (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-3.5 bg-blue-50 border border-blue-200 rounded-xl text-sm text-blue-950">
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-medium flex items-center gap-2">
+              <MonitorPlay className="w-4 h-4 text-blue-600 shrink-0" />
+              <span className="truncate">
+                正在为 <span className="font-mono">{runner.loginSession.loginAccount}</span> 运行交互式登录浏览器
+              </span>
+            </div>
+            <p className="text-xs text-blue-800/90 leading-relaxed">
+              {runner.loginSession.novncEnabled
+                ? '请在 noVNC 页面（http://<服务器IP>:6080/vnc.html）完成 Google 登录并进入 Flow 项目页，完成后点击右侧按钮保存 Cookie。'
+                : '请在已打开的浏览器窗口完成 Google 登录并进入 Flow 项目页，完成后点击右侧按钮提取 Cookie 并关闭窗口。'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onFinishLogin(runner.loginSession!.accountId)}
+              className="px-3.5 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              完成登录并提取 Cookie
+            </button>
+            <button
+              type="button"
+              onClick={onStopLogin}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              关闭浏览器
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Honest runtime notice when Playwright Chromium binary isn't installed in current host */}
       {runner && !runner.playwrightInstalled && (
         <div className="flex items-start gap-3 px-4 py-3 bg-amber-50/70 border border-amber-200 rounded-xl text-sm text-amber-900">
@@ -222,7 +264,7 @@ export function AccountsView({
           <button
             type="button"
             onClick={onRunAll}
-            disabled={Boolean(runner?.isRunning) || stats.enabledCount === 0}
+            disabled={Boolean(runner?.isRunning) || Boolean(runner?.loginSession) || stats.enabledCount === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:text-slate-400 disabled:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4" />
@@ -295,12 +337,17 @@ export function AccountsView({
                       className="hover:bg-slate-50/70 transition-colors align-middle"
                     >
                       <td className="py-3.5 px-4">
-                        <div className="font-medium text-slate-900 font-mono text-[13px] truncate max-w-[230px]">
+                        <div className="font-medium text-slate-900 font-mono text-[13px] truncate max-w-[240px]">
                           {acc.loginAccount}
                         </div>
-                        <div className="mt-0.5 text-xs text-slate-500 font-mono truncate max-w-[230px]">
+                        <div className="mt-0.5 text-xs text-slate-500 font-mono truncate max-w-[240px]">
                           {acc.protocolMode} · {acc.profileId}
                         </div>
+                        {acc.hasProxy && (
+                          <div className="mt-0.5 text-xs text-slate-500 font-mono truncate max-w-[240px]">
+                            代理：{acc.proxyDisplay}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -310,6 +357,9 @@ export function AccountsView({
                             <span className="text-slate-500 ml-1.5 text-xs">
                               {acc.hasFlowOsid ? '· 含 OSID' : '· 缺 OSID'}
                             </span>
+                          )}
+                          {acc.needsCookieSeed && (
+                            <span className="text-blue-700 ml-1.5 text-xs">· 待注入</span>
                           )}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-500 truncate max-w-[200px] font-mono">
@@ -399,7 +449,16 @@ export function AccountsView({
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              disabled={isBusy || Boolean(runner?.isRunning)}
+                              disabled={isBusy || Boolean(runner?.isRunning) || Boolean(runner?.loginSession)}
+                              onClick={() => onStartLogin(acc)}
+                              title="打开独立 Profile 登录（noVNC / 桌面）"
+                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-40 rounded-md transition-colors"
+                            >
+                              <MonitorPlay className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || Boolean(runner?.isRunning) || Boolean(runner?.loginSession)}
                               onClick={() => onRenewOne(acc)}
                               title="启动 Chromium 立即续期"
                               className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 rounded-md transition-colors"

@@ -191,6 +191,52 @@ export default function App() {
     }
   }
 
+  async function handleStartLogin(acc: AccountListItem) {
+    setBusyAccountId(acc.id);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; runner: RunnerState }>(
+        `/api/accounts/${acc.id}/login/start`,
+        { method: 'POST' }
+      );
+      setRunner(res.runner);
+      pushToast('info', res.message);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '打开登录浏览器失败。');
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleFinishLogin(accountId: string) {
+    setBusyAccountId(accountId);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; runner: RunnerState }>(
+        `/api/accounts/${accountId}/login/finish`,
+        { method: 'POST' }
+      );
+      setRunner(res.runner);
+      await loadAccounts();
+      pushToast('success', res.message);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '提取 Cookie 失败。');
+    } finally {
+      setBusyAccountId(null);
+    }
+  }
+
+  async function handleStopLogin() {
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; runner: RunnerState }>(
+        '/api/accounts/login/stop',
+        { method: 'POST' }
+      );
+      setRunner(res.runner);
+      pushToast('info', res.message);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '关闭登录浏览器失败。');
+    }
+  }
+
   async function handleRunAll() {
     try {
       const res = await apiFetch<{ ok: boolean; message: string; runner: RunnerState }>(
@@ -363,6 +409,9 @@ export default function App() {
               onRenewOne={(acc) => void handleRenewOne(acc)}
               onPushOne={(acc) => void handlePushOne(acc)}
               onInspectPayload={(acc) => setPayloadAccount(acc)}
+              onStartLogin={(acc) => void handleStartLogin(acc)}
+              onFinishLogin={(accountId) => void handleFinishLogin(accountId)}
+              onStopLogin={() => void handleStopLogin()}
               onRunAll={() => void handleRunAll()}
               onRefresh={() => void loadAccounts()}
             />

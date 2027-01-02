@@ -29,9 +29,11 @@ import {
   loadStore,
   PROFILES_DIR,
   resetProfileDirectory,
+  resolveScreenshotPath,
   saveStore,
   updateSettings,
 } from './server/store.ts';
+import { maskProxyUrl, validateProxyUrl } from './server/proxy.ts';
 import {
   buildUpdateTokenPayload,
   buildUpdateTokenUrl,
@@ -39,9 +41,12 @@ import {
 } from './server/updater.ts';
 import {
   checkPlaywrightAvailability,
+  finishInteractiveLogin,
   getRunnerState,
   rescheduleRunner,
   runPoolRenewal,
+  startInteractiveLogin,
+  stopInteractiveLogin,
   stopScheduler,
 } from './server/playwrightRunner.ts';
 import type { AccountRecord, LogCategory, LogLevel } from './server/types.ts';
@@ -142,6 +147,9 @@ function serializeAccountListItem(acc: AccountRecord) {
     loginAccount: acc.loginAccount,
     protocolMode: acc.protocolMode,
     profileId: acc.profileId,
+    hasProxy: Boolean(acc.proxyUrl && acc.proxyUrl.trim()),
+    proxyDisplay: maskProxyUrl(acc.proxyUrl),
+    needsCookieSeed: Boolean(acc.needsCookieSeed),
     cookieCount: acc.cookieCount || summary.cookieCount,
     hasCookies: summary.cookieCount > 0,
     hasFlowOsid: summary.hasFlowOsid,
@@ -358,6 +366,7 @@ async function createServer() {
     }
     res.json({
       ...serializeAccountListItem(acc),
+      proxyUrl: acc.proxyUrl || '',
       googleCookies: acc.googleCookies,
       updatePayload: buildUpdateTokenPayload(acc),
     });
@@ -370,6 +379,7 @@ async function createServer() {
         ? req.body.protocolMode.trim()
         : 'protocol';
     const rawCookies = typeof req.body?.googleCookies === 'string' ? req.body.googleCookies : '';
+    const rawProxy = typeof req.body?.proxyUrl === 'string' ? req.body.proxyUrl : '';
     const enabled = typeof req.body?.enabled === 'boolean' ? req.body.enabled : true;
 
     if (!loginAccount) {
@@ -378,6 +388,14 @@ async function createServer() {
     }
     if (loginAccount.length > 160) {
       res.status(400).json({ error: '接口账户名称过长。' });
+      return;
+    }
+
+    let proxyUrl = '';
+    try {
+      proxyUrl = validateProxyUrl(rawProxy);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '代理地址格式无效。' });
       return;
     }
 
@@ -404,13 +422,18 @@ async function createServer() {
       loginAccount,
       protocolMode,
       profileId,
+      proxyUrl,
+      needsCookieSeed: parsedCookies.cookieCount > 0,
       googleCookies: parsedCookies.jsonString,
       cookieCount: parsedCookies.cookieCount,
       enabled,
       expiresAt: parsedCookies.expiresAt,
       lastRenewedAt: null,
       lastStatus: 'idle',
-      lastMessage: parsedCookies.cookieCount > 0 ? '已导入初始 Cookie，等待续期任务。' : '已创建独立 Profile，等待登录或导入 Cookie。',
+      lastMessage:
+        parsedCookies.cookieCount > 0
+          ? '已导入初始 Cookie，下次续期时将自动注入独立 Profile。'
+          : '已创建独立 Profile，可点击「打开登录」或粘贴 Cookie。',
       createdAt: now,
       updatedAt: now,
     };
@@ -432,6 +455,7 @@ async function createServer() {
         profileId,
         protocolMode,
         enabled,
+        proxy: maskProxyUrl(proxyUrl) || '直连',
       },
     });
 
@@ -469,6 +493,18 @@ async function createServer() {
       return;
     }
 
+    let proxyChanged = false;
+    if (typeof req.body?.proxyUrl === 'string') {
+      try {
+        const nextProxy = validateProxyUrl(req.body.proxyUrl);
+        proxyChanged = nextProxy !== (acc.proxyUrl || '');
+        acc.proxyUrl = nextProxy;
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : '代理地址格式无效。' });
+        return;
+      }
+    }
+
     let cookiesChanged = false;
     if (typeof req.body?.googleCookies === 'string') {
       try {
@@ -477,6 +513,10 @@ async function createServer() {
         acc.googleCookies = parsed.jsonString;
         acc.cookieCount = parsed.cookieCount;
         acc.expiresAt = parsed.expiresAt;
+        if (cookiesChanged && parsed.cookieCount > 0) {
+          // Automatically re-seed newly pasted cookies on next renewal without manual profile reset
+          acc.needsCookieSeed = true;
+        }
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Cookie 解析失败。' });
         return;
@@ -496,13 +536,16 @@ async function createServer() {
       accountId: acc.id,
       loginAccount: acc.loginAccount,
       action: '编辑账户',
-      message: `已更新账户 ${acc.loginAccount}${cookiesChanged ? `（Cookie 已更新，共 ${acc.cookieCount} 项）` : ''}。`,
+      message: `已更新账户 ${acc.loginAccount}${cookiesChanged ? `（Cookie 已更新，下次续期将重新注入，共 ${acc.cookieCount} 项）` : ''}${proxyChanged ? '（代理已更新）' : ''}。`,
       cookieCount: acc.cookieCount,
       expiresAt: acc.expiresAt,
       details: {
         enabled: acc.enabled,
         protocolMode: acc.protocolMode,
         cookiesChanged,
+        proxyChanged,
+        proxy: maskProxyUrl(acc.proxyUrl) || '直连',
+        needsCookieSeed: Boolean(acc.needsCookieSeed),
       },
     });
 
@@ -694,6 +737,36 @@ async function createServer() {
     });
   });
 
+  // --- Interactive VNC login session endpoints ---
+  app.post('/api/accounts/login/stop', requireAuth, async (_req, res) => {
+    const result = await stopInteractiveLogin();
+    res.json({ ...result, runner: getRunnerState() });
+  });
+
+  app.post('/api/accounts/:id/login/start', requireAuth, async (req, res) => {
+    const result = await startInteractiveLogin(req.params.id);
+    if (!result.ok) {
+      res.status(409).json({ error: result.message });
+      return;
+    }
+    res.json({ ...result, runner: getRunnerState() });
+  });
+
+  app.post('/api/accounts/:id/login/finish', requireAuth, async (req, res) => {
+    const result = await finishInteractiveLogin(req.params.id);
+    if (!result.ok) {
+      res.status(400).json({ error: result.message, runner: getRunnerState() });
+      return;
+    }
+    const store = loadStore();
+    const acc = store.accounts.find((a) => a.id === req.params.id);
+    res.json({
+      ...result,
+      account: acc ? serializeAccountListItem(acc) : null,
+      runner: getRunnerState(),
+    });
+  });
+
   // --- Runner endpoints ---
   app.get('/api/runner/status', requireAuth, async (_req, res) => {
     await checkPlaywrightAvailability();
@@ -706,6 +779,10 @@ async function createServer() {
       res.status(409).json({ error: '串行续期任务正在执行中，请勿重复触发。' });
       return;
     }
+    if (state.loginSession) {
+      res.status(409).json({ error: `账户 ${state.loginSession.loginAccount} 正在交互式登录中，请先完成或关闭。` });
+      return;
+    }
 
     // Fire asynchronously so UI can poll progress cleanly
     void runPoolRenewal('manual');
@@ -714,6 +791,22 @@ async function createServer() {
       message: '已启动号池串行续期队列。',
       runner: getRunnerState(),
     });
+  });
+
+  // Authenticated diagnostic screenshot endpoint (strictly path-confined inside data/screenshots)
+  app.get('/api/logs/screenshots/:filename', requireAuth, (req, res) => {
+    try {
+      const filePath = resolveScreenshotPath(req.params.filename);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: '截图文件不存在或已被轮转清理。' });
+        return;
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.sendFile(filePath);
+    } catch {
+      res.status(400).json({ error: '非法的截图文件名。' });
+    }
   });
 
   // --- Logs endpoints ---

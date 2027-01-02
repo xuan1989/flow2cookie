@@ -33,15 +33,62 @@ function normalizeSameSite(raw: unknown): CookieSameSite {
   return 'unspecified';
 }
 
-export function isFlowRelevantDomain(domain: string): boolean {
+// Push payload MUST stay strictly scoped to flow.google.com and .google.com (no ogs.google.com / accounts.google.com noise)
+export function isPushRelevantDomain(domain: string): boolean {
   const clean = domain.trim().toLowerCase();
   return (
     clean === 'flow.google.com' ||
     clean === '.flow.google.com' ||
     clean === '.google.com' ||
-    clean === 'google.com' ||
+    clean === 'google.com'
+  );
+}
+
+// Profile keep-alive check includes accounts.google.com and Google subdomains
+export function isProfileRelevantDomain(domain: string): boolean {
+  const clean = domain.trim().toLowerCase();
+  return (
+    isPushRelevantDomain(clean) ||
+    clean === 'accounts.google.com' ||
+    clean === '.accounts.google.com' ||
     clean.endsWith('.google.com')
   );
+}
+
+// Backwards-compatible alias for push-scoped domain check
+export function isFlowRelevantDomain(domain: string): boolean {
+  return isPushRelevantDomain(domain);
+}
+
+const ACCOUNTS_SESSION_NAMES = new Set(['LSID', '__Host-1PLSID', '__Host-3PLSID', 'ACCOUNT_CHOOSER']);
+
+export function hasAccountsSessionCookie(cookies: ExtensionCookie[]): boolean {
+  return cookies.some((c) => {
+    const domain = c.domain.trim().toLowerCase();
+    return (
+      ACCOUNTS_SESSION_NAMES.has(c.name) &&
+      (domain === 'accounts.google.com' || domain === '.accounts.google.com') &&
+      Boolean(c.value)
+    );
+  });
+}
+
+export function dedupeCookies(cookies: ExtensionCookie[]): ExtensionCookie[] {
+  const map = new Map<string, ExtensionCookie>();
+  for (const c of cookies) {
+    const key = `${c.domain.trim().toLowerCase()}|${c.path || '/'}|${c.name}`;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, c);
+      continue;
+    }
+    const existingExp = existing.expirationDate ?? 0;
+    const nextExp = c.expirationDate ?? 0;
+    if (nextExp >= existingExp) {
+      map.set(key, c);
+    }
+  }
+  return Array.from(map.values());
 }
 
 export function normalizeCookieObject(raw: unknown): ExtensionCookie | null {
@@ -277,18 +324,30 @@ export function playwrightCookieToExtension(raw: {
   });
 }
 
-export function toPlaywrightCookies(cookies: ExtensionCookie[]) {
+export type PlaywrightCookieInput =
+  | {
+      name: string;
+      value: string;
+      url: string;
+      expires: number;
+      httpOnly: boolean;
+      secure: boolean;
+      sameSite: 'Strict' | 'Lax' | 'None';
+    }
+  | {
+      name: string;
+      value: string;
+      domain: string;
+      path: string;
+      expires: number;
+      httpOnly: boolean;
+      secure: boolean;
+      sameSite: 'Strict' | 'Lax' | 'None';
+    };
+
+export function toPlaywrightCookies(cookies: ExtensionCookie[]): PlaywrightCookieInput[] {
   const nowSec = Math.floor(Date.now() / 1000);
-  const results: Array<{
-    name: string;
-    value: string;
-    domain: string;
-    path: string;
-    expires: number;
-    httpOnly: boolean;
-    secure: boolean;
-    sameSite: 'Strict' | 'Lax' | 'None';
-  }> = [];
+  const results: PlaywrightCookieInput[] = [];
 
   for (const c of cookies) {
     const name = c.name.trim();
@@ -303,25 +362,42 @@ export function toPlaywrightCookies(cookies: ExtensionCookie[]) {
     let expires = -1;
     if (!c.session && typeof c.expirationDate === 'number' && Number.isFinite(c.expirationDate) && c.expirationDate > 0) {
       expires = c.expirationDate > 1e12 ? Math.floor(c.expirationDate / 1000) : Math.floor(c.expirationDate);
-      // Skip cookies that are already expired so Chromium doesn't silently reject/drop them unexpectedly
+      // Skip cookies that are already expired so Chromium doesn't silently reject/drop them
       if (expires <= nowSec) continue;
     }
 
-    const requiresSecure =
-      sameSite === 'None' ||
-      name.startsWith('__Secure-') ||
-      name.startsWith('__Host-');
+    const isHostPrefix = name.startsWith('__Host-');
+    const requiresSecure = isHostPrefix || sameSite === 'None' || name.startsWith('__Secure-');
+    const secure = Boolean(c.secure || requiresSecure);
+    const cookiePath = isHostPrefix ? '/' : c.path && c.path.startsWith('/') ? c.path : '/';
 
-    results.push({
-      name,
-      value: c.value,
-      domain,
-      path: c.path && c.path.startsWith('/') ? c.path : '/',
-      expires,
-      httpOnly: Boolean(c.httpOnly),
-      secure: Boolean(c.secure || requiresSecure),
-      sameSite,
-    });
+    // Use Playwright's `url` syntax for __Host- and hostOnly cookies (e.g. OSID on flow.google.com, __Host-1PLSID on accounts.google.com)
+    // so Chromium keeps strict host-only semantics and accepts __Host- prefixed cookies reliably.
+    if (isHostPrefix || (c.hostOnly && !domain.startsWith('.'))) {
+      const cleanHost = domain.replace(/^\.+/, '');
+      if (!cleanHost) continue;
+      const protocol = secure ? 'https' : 'http';
+      results.push({
+        name,
+        value: c.value,
+        url: `${protocol}://${cleanHost}${cookiePath}`,
+        expires,
+        httpOnly: Boolean(c.httpOnly),
+        secure,
+        sameSite,
+      });
+    } else {
+      results.push({
+        name,
+        value: c.value,
+        domain,
+        path: cookiePath,
+        expires,
+        httpOnly: Boolean(c.httpOnly),
+        secure,
+        sameSite,
+      });
+    }
   }
 
   return results;

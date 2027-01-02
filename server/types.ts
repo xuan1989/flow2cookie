@@ -20,7 +20,9 @@ export interface AccountRecord {
   loginAccount: string;
   protocolMode: string;
   profileId: string;
-  googleCookies: string; // JSON stringified array of ExtensionCookie
+  proxyUrl?: string;
+  needsCookieSeed?: boolean;
+  googleCookies: string; // JSON stringified array of ExtensionCookie (push-scoped: flow.google.com + .google.com)
   cookieCount: number;
   enabled: boolean;
   expiresAt: string | null; // ISO string of earliest key cookie or nearest expiration
@@ -78,6 +80,14 @@ export interface AppStoreData {
   logs: LogRecord[];
 }
 
+export interface ActiveLoginSession {
+  accountId: string;
+  loginAccount: string;
+  profileId: string;
+  startedAt: string;
+  novncEnabled: boolean;
+}
+
 export interface RunnerState {
   isRunning: boolean;
   currentAccountId: string | null;
@@ -90,6 +100,7 @@ export interface RunnerState {
   playwrightInstalled: boolean;
   playwrightExecutablePath: string | null;
   playwrightCheckMessage: string;
+  loginSession: ActiveLoginSession | null;
 }
 
 export interface UpdateTokenPayload {
