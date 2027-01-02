@@ -226,6 +226,57 @@ export function resetProfileDirectory(profileId: string): string {
   return dirPath;
 }
 
+const SAFE_PROFILE_CACHE_DIRS = [
+  'ShaderCache',
+  'GrShaderCache',
+  'GraphiteDawnCache',
+  'Crashpad',
+  'BrowserMetrics',
+  'component_crx_cache',
+  'extensions_crx_cache',
+  'optimization_guide_model_store',
+  path.join('Default', 'Cache'),
+  path.join('Default', 'Code Cache'),
+  path.join('Default', 'GPUCache'),
+  path.join('Default', 'DawnCache'),
+  path.join('Default', 'DawnGraphiteCache'),
+  path.join('Default', 'DawnWebGPUCache'),
+  path.join('Default', 'Service Worker', 'CacheStorage'),
+  path.join('Default', 'Service Worker', 'ScriptCache'),
+  path.join('Default', 'blob_storage'),
+];
+
+/**
+ * Remove only disposable Chromium cache directories while preserving all login/session state
+ * (Cookies, Local Storage, IndexedDB, Preferences, Login Data, Local State).
+ */
+export function cleanupProfileCache(profileId: string): { removedCount: number } {
+  try {
+    const dirPath = resolveProfilePath(profileId);
+    if (!fs.existsSync(dirPath)) {
+      return { removedCount: 0 };
+    }
+    const profileBase = dirPath.endsWith(path.sep) ? dirPath : `${dirPath}${path.sep}`;
+    let removedCount = 0;
+
+    for (const rel of SAFE_PROFILE_CACHE_DIRS) {
+      const target = path.resolve(dirPath, rel);
+      if (!target.startsWith(profileBase)) continue;
+      if (!fs.existsSync(target)) continue;
+      try {
+        fs.rmSync(target, { recursive: true, force: true });
+        removedCount += 1;
+      } catch {
+        // Skip locked or transient cache paths silently
+      }
+    }
+
+    return { removedCount };
+  } catch {
+    return { removedCount: 0 };
+  }
+}
+
 export function deleteProfileDirectory(profileId: string): boolean {
   try {
     const dirPath = resolveProfilePath(profileId);

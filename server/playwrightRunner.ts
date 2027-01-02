@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { BrowserContext, Page } from 'playwright';
 import {
   addLog,
+  cleanupProfileCache,
   ensureProfileDirectory,
   loadStore,
   saveDiagnosticScreenshot,
@@ -381,6 +382,11 @@ async function renewSingleAccountInternal(
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-blink-features=AutomationControlled',
+        '--disk-cache-size=20971520',
+        '--media-cache-size=10485760',
+        '--disable-component-update',
+        '--disable-crash-reporter',
+        '--disable-breakpad',
       ],
     });
 
@@ -605,6 +611,7 @@ async function renewSingleAccountInternal(
   } finally {
     if (context) {
       await context.close().catch(() => {});
+      cleanupProfileCache(account.profileId);
     }
   }
 }
@@ -736,6 +743,11 @@ export async function startInteractiveLogin(accountId: string): Promise<{
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-blink-features=AutomationControlled',
+        '--disk-cache-size=20971520',
+        '--media-cache-size=10485760',
+        '--disable-component-update',
+        '--disable-crash-reporter',
+        '--disable-breakpad',
         '--start-maximized',
       ],
     });
@@ -844,6 +856,7 @@ export async function finishInteractiveLogin(accountId: string): Promise<{
     activeLogin = null;
     syncLoginSessionState();
     await handle.context.close().catch(() => {});
+    cleanupProfileCache(handle.session.profileId);
 
     return {
       ok: true,
@@ -864,6 +877,7 @@ export async function stopInteractiveLogin(): Promise<{ ok: boolean; message: st
   activeLogin = null;
   syncLoginSessionState();
   await handle.context.close().catch(() => {});
+  cleanupProfileCache(handle.session.profileId);
   addLog({
     level: 'info',
     category: 'account',
